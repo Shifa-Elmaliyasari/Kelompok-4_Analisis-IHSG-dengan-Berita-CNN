@@ -38,7 +38,7 @@ tab1, tab2, tab3 = st.tabs(["Grafik harga", "Return harian", "Rapor per 100 hari
 with tab1:
     c1, c2, c3, c4 = st.columns(4)
     gran = c1.radio("Granularitas", ["Harian", "Mingguan", "Bulanan"], horizontal=True)
-    jenis = c2.radio("Jenis grafik", ["Garis", "Candlestick"], horizontal=True)
+    jenis = c2.radio("Jenis grafik", ["Candlestick", "Garis"], horizontal=True)
     tampil_volume = c3.toggle("Tampilkan volume", value=False)
     penanda = c4.toggle("Tandai peristiwa penting", value=False,
                         help="Daftar peristiwa ada di db.py (PERISTIWA), bisa kamu ubah.")
@@ -61,22 +61,27 @@ with tab1:
     fig = make_subplots(rows=n_baris, cols=1, shared_xaxes=True,
                         row_heights=[0.7, 0.3][:n_baris], vertical_spacing=0.03)
     if jenis == "Candlestick":
-        fig.add_trace(go.Candlestick(x=g["tanggal"], open=g["open"], high=g["high"],
-                                     low=g["low"], close=g["close"], name="IHSG",
-                                     increasing_line_color=ui.NAIK,
-                                     decreasing_line_color=ui.TURUN), row=1, col=1)
+        fig.add_trace(go.Candlestick(
+            x=g["tanggal"], open=g["open"], high=g["high"],
+            low=g["low"], close=g["close"], name="IHSG",
+            increasing_line_color=ui.NAIK, decreasing_line_color=ui.TURUN,
+            increasing_fillcolor=ui.NAIK, decreasing_fillcolor=ui.TURUN
+        ), row=1, col=1)
         fig.update_layout(xaxis_rangeslider_visible=False)
     else:
+        warna_garis = ui.NAIK if kum >= 0 else ui.TURUN
+        warna_isi = "rgba(46,158,91,0.16)" if kum >= 0 else "rgba(229,72,77,0.16)"
         fig.add_trace(go.Scatter(x=g["tanggal"], y=g["close"], mode="lines", name="IHSG",
-                                 line=dict(color=ui.LAVENDER_TUA, width=2.5),
-                                 fill="tozeroy", fillcolor="rgba(184,189,251,0.25)"),
+                                 line=dict(color=warna_garis, width=2.5),
+                                 fill="tozeroy", fillcolor=warna_isi),
                       row=1, col=1)
         lo, hi = g["close"].min(), g["close"].max()
         fig.update_yaxes(range=[lo * 0.97, hi * 1.02], row=1, col=1)
     fig.update_yaxes(title_text="IHSG", row=1, col=1)
     if tampil_volume:
+        warna_vol = [ui.NAIK if c >= o else ui.TURUN for o, c in zip(g["open"], g["close"])]
         fig.add_trace(go.Bar(x=g["tanggal"], y=g["volume"], name="Volume",
-                             marker_color=ui.LIME_TUA), row=2, col=1)
+                             marker_color=warna_vol, opacity=0.75), row=2, col=1)
         fig.update_yaxes(title_text="Volume", row=2, col=1)
     if penanda:
         for tgl, nama in db.PERISTIWA:
@@ -122,16 +127,19 @@ with tab2:
         a, b = st.columns([3, 2])
         with a:
             with ui.kartu("Sebaran return harian"):
-                hist = px.histogram(hh, x="return_pct", nbins=40,
+                hh_plot = hh.assign(
+                    Arah=hh["return_pct"].apply(lambda v: "Naik" if v >= 0 else "Turun")
+                )
+                hist = px.histogram(hh_plot, x="return_pct", color="Arah", nbins=40,
                                     labels={"return_pct": "Return harian (%)"},
-                                    color_discrete_sequence=[ui.LAVENDER_TUA])
-                hist.update_layout(yaxis_title="Jumlah hari", bargap=0.05)
+                                    color_discrete_map={"Naik": ui.NAIK, "Turun": ui.TURUN})
+                hist.update_layout(yaxis_title="Jumlah hari", bargap=0.05, barmode="overlay")
                 ui.tampil(hist, 320)
         with b:
             with ui.kartu("Naik vs turun"):
                 n_n, n_t = int((hh["return_pct"] > 0).sum()), int((hh["return_pct"] < 0).sum())
                 dn = go.Figure(go.Pie(labels=["Naik", "Turun"], values=[n_n, n_t], hole=0.62,
-                                      marker_colors=[ui.LIME_TUA, ui.LAVENDER_TUA],
+                                      marker_colors=[ui.NAIK, ui.TURUN],
                                       textinfo="percent"))
                 ui.tampil(dn, 320)
         tabel = hh.assign(abs_ret=hh["return_pct"].abs()).sort_values("abs_ret", ascending=False)
@@ -154,7 +162,7 @@ with tab3:
     if not rapor.empty:
         fig = px.bar(rapor, x="Periode", y="Perubahan IHSG (%)",
                      color=rapor["Perubahan IHSG (%)"] >= 0,
-                     color_discrete_map={True: ui.LIME_TUA, False: ui.LAVENDER_TUA})
+                     color_discrete_map={True: ui.NAIK, False: ui.TURUN})
         fig.update_layout(showlegend=False)
         with ui.kartu("Perubahan IHSG per 100 hari"):
             ui.tampil(fig, 320)
