@@ -1,13 +1,12 @@
 # tema.py
-# Aturan kolom "tema". Tidak membuka database sendiri:
-# dipakai oleh cek_tema.py dan buat_ducklake.py lewat sql_berita_semua().
+# Aturan kolom "tema" dan analisis "sentimen" judul berita.
+# Tidak membuka database sendiri: dipakai oleh cek_tema.py dan buat_ducklake.py
+# lewat sql_berita_semua().
 
 # ------------------------------------------------------------
-# DAFTAR KATA KUNCI (urutan = prioritas, yang cocok lebih dulu menang)
+# DAFTAR KATA KUNCI TEMA (urutan = prioritas, yang cocok lebih dulu menang)
 #   awalan : cocok di awal kata, boleh diikuti imbuhan (banjir -> banjirnya)
 #   persis : harus kata utuh (as, ai, gol, mk)
-# Cukup edit daftar ini lalu jalankan ulang cek_tema.py / buat_ducklake.py.
-# Huruf kecil, tanpa tanda kutip di dalam kata.
 # ------------------------------------------------------------
 TEMA_KATA = [
     ("Bencana & Lingkungan",
@@ -88,6 +87,29 @@ TEMA_KATA = [
      ["k-pop", "kpop"]),
 ]
 
+# ------------------------------------------------------------
+# LEXICON SENTIMEN KEUANGAN & BERITA BAHASA INDONESIA
+# Dipakai untuk memberi skor dan label sentimen pada tiap judul berita.
+# ------------------------------------------------------------
+SENTIMEN_POSITIF = [
+    "naik", "menguat", "melonjak", "melambung", "rekor", "surplus", "tumbuh", "pertumbuhan",
+    "untung", "laba", "cuan", "dividen", "bullish", "inflow", "positif", "optimis", "bangkit",
+    "pulih", "pemulihan", "cerah", "meroket", "menanjak", "hijau", "mengkilap", "laris",
+    "ekspansi", "prestasi", "sukses", "stabil", "membaik", "tertinggi", "menggeliat",
+    "kinclong", "moncer", "gemilang", "terbang", "rebound", "rally", "perkasa", "mantap",
+    "berjaya", "juara", "menang", "disetujui", "sepakat", "damai", "cair", "bonus",
+]
+
+SENTIMEN_NEGATIF = [
+    "turun", "melemah", "anjlok", "terjun", "ambruk", "ambrol", "longsor", "krisis", "resesi",
+    "rugi", "kerugian", "defisit", "bearish", "outflow", "negatif", "pesimis", "jatuh",
+    "merosot", "lesu", "terpuruk", "koreksi", "merah", "batal", "gagal", "bangkrut", "pailit",
+    "phk", "pengangguran", "tarif", "perang", "konflik", "korupsi", "skandal", "gejolak",
+    "panik", "tekanan", "tertekan", "terendah", "boncos", "bencana", "ricuh", "terancam",
+    "khawatir", "waspada", "melambat", "stagnan", "terjungkal", "jeblok", "kebakaran",
+    "tersangka", "ditangkap", "vonis", "hancur", "parah", "darurat", "gugur", "tewas",
+]
+
 
 def regex_tema(awalan, persis):
     bagian = []
@@ -96,6 +118,10 @@ def regex_tema(awalan, persis):
     if persis:
         bagian.append(r"\b(?:" + "|".join(persis) + r")\b")
     return "|".join(bagian)
+
+
+def regex_sentimen(daftar):
+    return r"\b(?:" + "|".join(daftar) + r")\w*"
 
 
 def kasus_judul(bawaan):
@@ -109,36 +135,57 @@ def kasus_judul(bawaan):
 
 
 def sql_berita_semua(tabel_cnn="cnn_db.berita", tabel_cnbc="cnbc_db.berita"):
-    """SELECT gabungan CNN + CNBC dengan kolom tema.
-    Kolom: sumber, tanggal, published, kategori, tema, title, link."""
+    """SELECT gabungan CNN + CNBC dengan kolom tema dan sentimen.
+    Kolom: sumber, tanggal, published, kategori, tema, title, link,
+           skor_positif, skor_negatif, skor_sentimen, sentimen."""
+    rx_pos = regex_sentimen(SENTIMEN_POSITIF)
+    rx_neg = regex_sentimen(SENTIMEN_NEGATIF)
     return f"""
 WITH gabung AS (
     SELECT 'CNN' AS sumber, tanggal, published, kategori, title, link FROM {tabel_cnn}
     UNION ALL
     SELECT 'CNBC', tanggal, published, kategori, title, link FROM {tabel_cnbc}
-)
-SELECT sumber, tanggal, published, kategori,
-CASE
-  WHEN sumber = 'CNN' AND kategori = 'ekonomi'       THEN 'Ekonomi & Pasar'
-  WHEN sumber = 'CNN' AND kategori = 'internasional' THEN 'Internasional'
-  WHEN sumber = 'CNN' AND kategori = 'olahraga'      THEN 'Olahraga'
-  WHEN sumber = 'CNN' AND kategori = 'teknologi'     THEN 'Teknologi'
-  WHEN sumber = 'CNN' AND kategori = 'otomotif'      THEN 'Transportasi & Otomotif'
-  WHEN sumber = 'CNN' AND kategori = 'hiburan'       THEN 'Hiburan & Gaya Hidup'
-  WHEN sumber = 'CNN' AND kategori = 'gaya-hidup'    THEN
+),
+dengan_tema AS (
+    SELECT sumber, tanggal, published, kategori,
+    CASE
+      WHEN sumber = 'CNN' AND kategori = 'ekonomi'       THEN 'Ekonomi & Pasar'
+      WHEN sumber = 'CNN' AND kategori = 'internasional' THEN 'Internasional'
+      WHEN sumber = 'CNN' AND kategori = 'olahraga'      THEN 'Olahraga'
+      WHEN sumber = 'CNN' AND kategori = 'teknologi'     THEN 'Teknologi'
+      WHEN sumber = 'CNN' AND kategori = 'otomotif'      THEN 'Transportasi & Otomotif'
+      WHEN sumber = 'CNN' AND kategori = 'hiburan'       THEN 'Hiburan & Gaya Hidup'
+      WHEN sumber = 'CNN' AND kategori = 'gaya-hidup'    THEN
 {kasus_judul('Hiburan & Gaya Hidup')}
-  WHEN sumber = 'CNN' AND kategori = 'nasional'      THEN
+      WHEN sumber = 'CNN' AND kategori = 'nasional'      THEN
 {kasus_judul('Politik & Pemerintahan')}
-  WHEN sumber = 'CNN'                                THEN 'Lainnya'
-  WHEN kategori IN ('market','research','mymoney','entrepreneur','cuap-cuap-cuan','company-update')
-                                                     THEN 'Ekonomi & Pasar'
-  WHEN kategori = 'tech'                             THEN 'Teknologi'
-  WHEN kategori = 'syariah'                          THEN 'Agama'
-  WHEN kategori = 'lifestyle'                        THEN
+      WHEN sumber = 'CNN'                                THEN 'Lainnya'
+      WHEN kategori IN ('market','research','mymoney','entrepreneur','cuap-cuap-cuan','company-update')
+                                                         THEN 'Ekonomi & Pasar'
+      WHEN kategori = 'tech'                             THEN 'Teknologi'
+      WHEN kategori = 'syariah'                          THEN 'Agama'
+      WHEN kategori = 'lifestyle'                        THEN
 {kasus_judul('Hiburan & Gaya Hidup')}
-  ELSE
+      ELSE
 {kasus_judul('Lainnya')}
-END AS tema,
-title, link
-FROM gabung
+    END AS tema,
+    title, link,
+    len(regexp_extract_all(lower(coalesce(title, '')), '{rx_pos}')) AS skor_positif,
+    len(regexp_extract_all(lower(coalesce(title, '')), '{rx_neg}')) AS skor_negatif
+    FROM gabung
+)
+SELECT
+    sumber, tanggal, published, kategori, tema, title, link,
+    skor_positif,
+    skor_negatif,
+    CASE
+      WHEN skor_positif + skor_negatif = 0 THEN 0.0
+      ELSE ROUND((skor_positif - skor_negatif)::DOUBLE / (skor_positif + skor_negatif), 4)
+    END AS skor_sentimen,
+    CASE
+      WHEN skor_positif > skor_negatif THEN 'Positif'
+      WHEN skor_negatif > skor_positif THEN 'Negatif'
+      ELSE 'Netral'
+    END AS sentimen
+FROM dengan_tema
 """
