@@ -16,8 +16,9 @@ LAKE_FOLDER = os.path.join(BASE, "ducklake")
 LAKE_CATALOG = os.path.join(LAKE_FOLDER, "berita_ihsg.ducklake")   # katalog DuckLake
 LAKE_DATA = os.path.join(LAKE_FOLDER, "data")                      # file parquet
 
-T_BERITA = "lake.analitik.berita_semua"   # gabungan CNN + CNBC (ada kolom sumber dan tema)
+T_BERITA = "lake.analitik.berita_semua"   # gabungan CNN + CNBC (ada kolom sumber, tema, sentimen)
 T_IHSG = "lake.pasar.ihsg"
+T_MAKRO = "lake.makro.indikator"
 
 START = date(2024, 10, 20)         # hari pelantikan Presiden Prabowo
 END = date(2026, 9, 20)
@@ -143,6 +144,17 @@ def muat_ihsg():
 
 
 @st.cache_data(show_spinner=False)
+def muat_makro():
+    try:
+        df = _query(f"SELECT tanggal, usdidr, usdidr_pct, sp500, sp500_pct, emas, emas_pct "
+                    f"FROM {T_MAKRO} ORDER BY tanggal")
+        return _ke_waktu(df)
+    except Exception:
+        return pd.DataFrame(columns=["tanggal", "usdidr", "usdidr_pct",
+                                     "sp500", "sp500_pct", "emas", "emas_pct"])
+
+
+@st.cache_data(show_spinner=False)
 def daftar_tema():
     df = _query(f"SELECT tema, COUNT(*) AS n FROM {T_BERITA} GROUP BY 1 ORDER BY n DESC")
     return df["tema"].tolist()
@@ -163,6 +175,8 @@ def ringkasan_tabel():
           FROM lake.cnn.berita
         UNION ALL SELECT 'cnbc.berita', COUNT(*), MIN(tanggal), MAX(tanggal) FROM lake.cnbc.berita
         UNION ALL SELECT 'pasar.ihsg', COUNT(*), MIN(tanggal), MAX(tanggal) FROM lake.pasar.ihsg
+        UNION ALL SELECT 'makro.indikator', COUNT(*), MIN(tanggal), MAX(tanggal)
+          FROM lake.makro.indikator
         UNION ALL SELECT 'analitik.berita_semua', COUNT(*), MIN(tanggal), MAX(tanggal)
           FROM lake.analitik.berita_semua
     """)
@@ -199,6 +213,28 @@ def berita_harian(f):
 
 
 @st.cache_data(show_spinner=False)
+def sentimen_ringkas_harian(f):
+    """Ringkasan sentimen per tanggal kalender sesuai filter aktif."""
+    where, params = _where_berita(f)
+    df = _query(f"""
+        SELECT tanggal,
+               COUNT(*) FILTER (WHERE sentimen = 'Positif') AS positif,
+               COUNT(*) FILTER (WHERE sentimen = 'Negatif') AS negatif,
+               COUNT(*) FILTER (WHERE sentimen = 'Netral')  AS netral,
+               COUNT(*) AS total,
+               AVG(skor_sentimen) AS avg_sentimen,
+               SUM(skor_sentimen) AS sum_sentimen
+        FROM {T_BERITA}
+        WHERE {where}
+        GROUP BY 1
+        ORDER BY 1
+    """, params)
+    if not df.empty:
+        df["indeks_sentimen"] = (df["positif"] - df["negatif"]) / df["total"].replace(0, np.nan)
+    return _ke_waktu(df)
+
+
+@st.cache_data(show_spinner=False)
 def berita_per_jam(f):
     where, params = _where_berita(f)
     return _query(f"SELECT hour(published) AS jam, sumber, COUNT(*) AS jumlah FROM {T_BERITA} "
@@ -209,7 +245,7 @@ def berita_per_jam(f):
 def cari_berita(f, urut, limit):
     where, params = _where_berita(f)
     arah = "DESC" if urut == "Terbaru" else "ASC"
-    return _query(f"SELECT published, sumber, tema, kategori, title, link FROM {T_BERITA} "
+    return _query(f"SELECT published, sumber, tema, sentimen, kategori, title, link FROM {T_BERITA} "
                   f"WHERE {where} ORDER BY published {arah} LIMIT {int(limit)}", params)
 
 
@@ -331,7 +367,7 @@ def kelompok_dari(kamus, pilihan):
 
 
 # ==============================
-# UTILITAS HARI BURSA
+# UTILITAS HARI BURSA & KORELASI
 # ==============================
 
 def ke_hari_bursa(df, ihsg, geser=True, kolom="tanggal"):
@@ -355,6 +391,54 @@ def korelasi_lag(harian_total, ihsg, awal, akhir, target="Return (%)", geser=Tru
     df = df[(df["tanggal"] >= awal) & (df["tanggal"] <= akhir)].reset_index(drop=True)
     kor = [{"Lag": L, "Korelasi": df["jumlah"].corr(df["y"].shift(-L))} for L in range(maks + 1)]
     return df, pd.DataFrame(kor)
+
+
+def korelasi_sentimen_lag(sent_df, ihsg, awal, akhir, target="Return (%)", geser=True, maks=5):
+    """Hitung korelasi skor sentimen harian vs return/|return| IHSG pada lag 0..maks."""
+    if sent_df.empty:
+        return pd.DataFrame(), pd.DataFrame({"Lag": list(range(maks + 1)), "Korelasi": np.nan})
+    per_bursa = (ke_hari_bursa(sent_df, ihsg, geser)
+                 .groupby("hari_bursa")
+                 .agg(positif=("positif", "sum"), negatif=("negatif", "sum"),
+                      netral=("netral", "sum"), total=("total", "sum"),
+                      sum_sentimen=("sum_sentimen", "sum"))
+                 .reset_index())
+    per_bursa["skor_sentimen"] = per_bursa["sum_sentimen"] / per_bursa["total"].replace(0, np.nan)
+    df = ihsg.merge(per_bursa, left_on="tanggal", right_on="hari_bursa", how="left")
+    df["y"] = df["return_pct"] if target == "Return (%)" else df["return_pct"].abs()
+    df = df[(df["tanggal"] >= awal) & (df["tanggal"] <= akhir)].reset_index(drop=True)
+    kor = [{"Lag": L, "Korelasi": df["skor_sentimen"].corr(df["y"].shift(-L))}
+           for L in range(maks + 1)]
+    return df, pd.DataFrame(kor)
+
+
+def korelasi_multivariabel(harian_total, sent_df, ihsg, makro, awal, akhir, geser=True):
+    """Gabungkan IHSG, Volume Berita, Skor Sentimen, dan Indikator Makro per hari bursa."""
+    df_vol, _ = korelasi_lag(harian_total, ihsg, awal, akhir, "Return (%)", geser, maks=0)
+    df_sent, _ = korelasi_sentimen_lag(sent_df, ihsg, awal, akhir, "Return (%)", geser, maks=0)
+
+    gab = df_vol[["tanggal", "close", "return_pct", "jumlah"]].copy()
+    gab["volatilitas"] = gab["return_pct"].abs()
+    if not df_sent.empty and "skor_sentimen" in df_sent.columns:
+        gab = gab.merge(df_sent[["tanggal", "skor_sentimen"]], on="tanggal", how="left")
+    else:
+        gab["skor_sentimen"] = np.nan
+
+    if not makro.empty:
+        gab = gab.merge(makro, on="tanggal", how="left")
+
+    kolom_map = {
+        "return_pct": "IHSG Return (%)",
+        "volatilitas": "IHSG |Return|",
+        "jumlah": "Volume Berita",
+        "skor_sentimen": "Skor Sentimen",
+        "usdidr_pct": "Kurs USD/IDR (%)",
+        "sp500_pct": "S&P 500 (%)",
+        "emas_pct": "Emas (%)",
+    }
+    tersedia = [k for k in kolom_map if k in gab.columns and gab[k].notna().sum() >= 10]
+    matriks = gab[tersedia].rename(columns=kolom_map).corr()
+    return gab, matriks
 
 
 # ==============================
