@@ -25,9 +25,19 @@ CREATE TABLE IF NOT EXISTS ihsg (
 );
 """
 
+TABEL_MAKRO = """
+CREATE TABLE IF NOT EXISTS makro (
+    tanggal DATE PRIMARY KEY,
+    usdidr DOUBLE, usdidr_pct DOUBLE,
+    sp500 DOUBLE, sp500_pct DOUBLE,
+    emas DOUBLE, emas_pct DOUBLE
+);
+"""
+
 for nama_file, ddl in [("cnn.duckdb", TABEL_BERITA),
                        ("cnbc.duckdb", TABEL_BERITA),
-                       ("ihsg.duckdb", TABEL_IHSG)]:
+                       ("ihsg.duckdb", TABEL_IHSG),
+                       ("makro.duckdb", TABEL_MAKRO)]:
     con = duckdb.connect(os.path.join(FOLDER, nama_file))
     con.execute(ddl)
     con.close()
