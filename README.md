@@ -205,21 +205,4 @@ streamlit run app.py
 - Streamlit — dashboard
 - Plotly — visualisasi interaktif (Candlestick, Heatmap, Tren Sentimen)
 
-## ⚠️ Catatan Data
 
-- Data berita hanya berupa **judul**, bukan isi artikel.
-- CNN Indonesia membatasi halaman indeks hingga 1000 halaman per kanal, sehingga jumlah berita CNN lebih sedikit di periode awal. Perbandingan CNN vs CNBC paling adil pada periode yang lebih baru.
-- Klasifikasi tema dan sentimen berbasis kata kunci/lexicon, jadi tidak sempurna dan sebagian berita masuk tema Lainnya atau sentimen Netral.
-- Korelasi antara **jumlah (volume) berita** dan return IHSG sangat lemah (`r = -0,097`) karena volume tidak membedakan kabar baik dan buruk, sedangkan **skor sentimen** menunjukkan korelasi lebih kuat (`r = +0,388`). Hubungan ini tetap tidak boleh dibaca sebagai sebab-akibat.
-- IHSG hanya ada pada hari bursa, sedangkan berita terbit setiap hari.
-- Hasil scraping bergantung pada struktur situs saat pengambilan data, yang bisa berubah sewaktu-waktu.
-
-## 🚧 Status Project
-
-- [x] Scraping CNN, CNBC, IHSG, dan Indikator Makro
-- [x] DuckDB per sumber (4 database)
-- [x] Klasifikasi 13 tema & analisis sentimen
-- [x] Validasi data
-- [x] DuckLake (5 schema)
-- [x] Tabel analitik
-- [x] Dashboard Streamlit (4 menu, Candlestick merah–hijau, Sentimen & Heatmap Makro)
